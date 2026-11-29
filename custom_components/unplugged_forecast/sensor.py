@@ -114,8 +114,8 @@ class ChargePlanSensor(PlanningEntity, SensorEntity):
     @property
     def native_value(self):
         if self.key == "next_charge":
-            value = self.plan.get("start")
-            return datetime.fromisoformat(value) if value and self.plan.get("status") in ("Scheduled", "Charging") else None
+            value = self.plan.get("forecast_start") or self.plan.get("start")
+            return datetime.fromisoformat(value) if value and self.plan.get("status") in ("Scheduled", "Charging", "Delayed", "Paused") else None
         if self.key == "charge_energy":
             return self.plan.get("energy_kwh", 0)
         if self.key == "driving_energy":

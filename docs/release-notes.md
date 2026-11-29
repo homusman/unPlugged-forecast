@@ -1,17 +1,13 @@
-# unPlugged Forecast v0.2.14 — persistent charge planning and device controls
+# unPlugged Forecast v0.2.15 — delay overdue and partial charging sessions
 
-Adds per-EV controls and sensors directly to the existing unPlugged Forecast device. Planning is off by default.
+Unstarted sessions now keep a rolling future forecast start instead of forecasting charging immediately once their scheduled time passes. The delay is 30 minutes, or one forecast interval if longer. Until measured EVSE power is detected, the current forecast interval contains no planned charging from that delayed session.
 
-Choose Auto, Tonight, Tomorrow night, In 2–7 nights, or Skip with the Charge schedule selector. Configure Charging starts and Ready by (default 07:00), and set Daily driving fallback (default 8 kWh/day). The resolved Next planned charge timestamp remains fixed across midnight and restarts. Replan charge explicitly starts a new intention.
+Interrupted charging retains the same intention with its remaining energy calculated from current SoC and the charge target. A 30 kWh requirement reduced by 20 kWh of AC charging retains roughly 10 kWh, subject to the existing efficiency assumption and actual SoC reporting. The remaining session rolls forward while inactive and resumes immediately at measured power when charging restarts.
 
-Auto estimates consumption from non-charging SoC decreases in up to 14 days of history, with at least eight readings spanning three days. It uses the fallback until enough history exists. It plans before the minimum SoC reserve is expected to be exhausted, retains that date, and can bring it forward for a near-term reserve risk.
+There is no automatic expiry for overdue demand. It stays pending until the charge target is reached or the operator cancels/replaces the intention.
 
-Committed sessions replace probabilistic charging predictions, include estimated driving before charging, and use the live charge target if configured. Active charging uses measured EVSE power and current SoC. Unplanned charging supersedes the future session rather than double counting it.
+Passing the original ready-by deadline no longer removes demand from the forecast. Status is Delayed or Paused; the original date and deadline remain diagnostic attributes. The effective forecast window extends so the remaining obligation is retained. Only reaching the target completes the plan; Off, Skip or an explicit new plan remain operator overrides.
 
-New sensors show the date, planned AC energy, status and estimated daily driving energy. Diagnostic attributes include the deadline, projected SoC, target, expected completion and energy shortfall. Windows that cannot fit the charge are flagged. Missed and incomplete plans stay visible for explicit replanning.
+Manual day selections now count down at local midnight: In 2 nights becomes Tomorrow night, then Tonight. This updates the displayed option without changing the saved calendar date. Next planned charge shows the current forecasted start, including delay; start and ready_by attributes retain the original intention. Auto, Off and Skip labels stay unchanged. After a manual session completes, the countdown label remains (normally Tonight) with status Completed and no new session. Auto stays Auto and selects another charging night after charging stops.
 
-Charge reminders are opt-in Home Assistant persistent notifications two hours before the session and after a missed/incomplete window. They are not mobile push notifications. Intentions and notification deduplication survive restart in private HA storage.
-
-Update through HACS and restart Core. Open the unPlugged device, set the window and fallback, then select Auto or a night. Existing forecasting is preserved until you select planning. The integration never commands a charger or vehicle.
-
-Rollback: reinstall v0.2.13 and restart Core, or select Off to restore probabilistic charging forecasts.
+Update through HACS and restart Core. Existing overdue/partial intentions are picked up automatically; no configuration changes or manual replanning are required. Reminder deduplication is preserved. Rollback: reinstall v0.2.14 and restart Core.

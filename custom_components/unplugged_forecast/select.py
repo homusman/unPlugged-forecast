@@ -1,6 +1,7 @@
 """Choose a persistent charging intention for each EV."""
 from homeassistant.components.select import SelectEntity
-from .planning import MODES
+from homeassistant.util import dt as dt_util
+from .planning import MODES, displayed_mode
 from .planning_entity import PlanningEntity
 
 
@@ -17,7 +18,7 @@ class ChargeSchedule(PlanningEntity, SelectEntity):
 
     @property
     def current_option(self):
-        return self.settings.get("mode", "Off")
+        return displayed_mode(self.settings, dt_util.utcnow(), dt_util.as_local)
 
     async def async_select_option(self, option):
         await self.coordinator.async_set_plan(self.ev["id"], "mode", option)

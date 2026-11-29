@@ -14,7 +14,7 @@ from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import callback
 from homeassistant.helpers.event import (
-    async_call_later, async_track_state_change_event, async_track_time_interval,
+    async_call_later, async_track_state_change_event, async_track_time_interval, async_track_time_change,
 )
 from homeassistant.util import dt as dt_util
 
@@ -225,6 +225,12 @@ class ForecastCoordinator:
             settings[key] = value
         if key in ("mode", "replan"):
             settings.pop("plan", None)
+            mode = settings.get("mode", "Off")
+            if mode not in ("Off", "Auto", "Skip"):
+                ev = next(ev for ev in self.evs if ev["id"] == ev_id)
+                local = dt_util.as_local(dt_util.utcnow())
+                start, end = window(local.date() + timedelta(days=MODES.index(mode) - 2), settings, ev, local.tzinfo)
+                settings["plan"] = {"start": start.isoformat(), "ready_by": end.isoformat(), "status": "Scheduled"}
         elif key in ("start_time", "ready_time") and settings.get("plan"):
             ev = next(ev for ev in self.evs if ev["id"] == ev_id)
             original = dt_util.as_local(datetime.fromisoformat(settings["plan"]["start"]))
@@ -244,7 +250,8 @@ class ForecastCoordinator:
         if soc is not None and ev["soc_sensor"] not in self._input_health:
             rows.append((now, soc))
         previous = self.charge_plans.get(ev["id"], {})
-        plan = update_plan(settings, ev, now, soc, target, active, power, rows, dt_util.as_local)
+        plan = update_plan(settings, ev, now, soc, target, active, power, rows, dt_util.as_local,
+                           delay_minutes=max(30, int(self.options["interval_minutes"])))
         if settings.get("reminders", False) and previous.get("start") and (
             plan["status"] == "Completed" or previous["start"] != plan.get("start")
         ):
@@ -254,7 +261,10 @@ class ForecastCoordinator:
         if settings.get("reminders", False) and record:
             due = datetime.fromisoformat(record["start"]) - timedelta(hours=2)
             status = plan["status"]
-            reminder = "due" if status == "Scheduled" and now >= due else status
+            if status in ("Delayed", "Paused") and plan.get("deadline_missed"):
+                reminder = "Incomplete" if record.get("observed") else "Missed"
+            else:
+                reminder = "due" if status in ("Scheduled", "Delayed", "Paused") and now >= due else status
             if reminder in ("due", "Missed", "Incomplete") and record.get("notified") != reminder:
                 message = (f"Charge {ev['name']} for the planned session starting {dt_util.as_local(datetime.fromisoformat(record['start'])):%a %d %b %H:%M}. "
                            f"Expected AC energy: {plan['energy_kwh']:.1f} kWh; target {target:g}%. "
@@ -262,7 +272,7 @@ class ForecastCoordinator:
                 if not plan.get("can_finish", True):
                     message += f" The window is too short by an estimated {plan['unserved_energy_kwh']:.1f} kWh."
                 if reminder != "due":
-                    message = f"{ev['name']} charging plan is {status.lower()}. Select a new night or press Replan charge. " + message
+                    message = f"{ev['name']} charging deadline was missed. Remaining demand stays scheduled with a delayed start. " + message
                 persistent_notification.async_create(self.hass, message, title="unPlugged charge plan",
                                                      notification_id=f"{DOMAIN}_{self.entry.entry_id}_{ev['id']}")
                 record["notified"] = reminder
@@ -349,6 +359,16 @@ class ForecastCoordinator:
         self._unsubs.append(async_track_time_interval(
             self.hass, self._inertia_tick, timedelta(minutes=1)
         ))
+        self._unsubs.append(async_track_time_change(
+            self.hass, self._midnight, hour=0, minute=0, second=0
+        ))
+
+    async def _midnight(self, _now=None):
+        """Refresh calendar-relative controls even if power inputs are unavailable."""
+        await self.async_publish()
+        for listener in self.listeners:
+            if listener.hass is not None:
+                listener.async_write_ha_state()
 
     async def _inertia_tick(self, _now=None):
         if correction_mode(self.options) == "inertia":
@@ -642,11 +662,11 @@ class ForecastCoordinator:
                     power = float(ev["charge_power_kw"])
                     duration_h = 0.0
                     start_iso = plan["start"]
-                    if plan["status"] == "Scheduled":
+                    if plan["status"] in ("Scheduled", "Delayed", "Paused"):
                         probability = 1.0
                         ac_kwh = plan["energy_kwh"]
-                        start = max(now, datetime.fromisoformat(plan["start"]))
-                        deadline = datetime.fromisoformat(plan["ready_by"])
+                        start = max(now, datetime.fromisoformat(plan["forecast_start"]))
+                        deadline = datetime.fromisoformat(plan["forecast_ready_by"])
                         duration_h = ac_kwh / power
                         end = min(deadline, start + timedelta(hours=duration_h))
                         if end > start:

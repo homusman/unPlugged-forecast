@@ -31,7 +31,7 @@ def window(day, settings, ev, tz):
     return start.astimezone(UTC), end.astimezone(UTC)
 
 
-def update_plan(settings, ev, now, soc, target, active, measured_power, rows, localize):
+def update_plan(settings, ev, now, soc, target, active, measured_power, rows, localize, delay_minutes=30):
     """Update a JSON-compatible intention in place and return its forecast diagnostics."""
     mode = settings.get("mode", "Off")
     local = localize(now)
@@ -89,8 +89,8 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
     if record.get("status") != "Completed":
         if active:
             record["status"] = "Charging"
-        elif now >= end:
-            record["status"] = "Incomplete" if record.get("observed") else "Missed"
+        elif now >= start:
+            record["status"] = "Paused" if record.get("observed") else "Delayed"
         else:
             record["status"] = "Scheduled"
     projected_soc = max(0.0, soc - daily * max(0, (start - now).total_seconds()) / 86400 / capacity * 100)
@@ -98,10 +98,29 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
     energy = max(0, target - (soc if active else projected_soc)) / 100 * capacity / 0.9
     if record["status"] == "Completed":
         energy = 0.0
+    forecast_start = max(start, now)
+    if record["status"] in ("Delayed", "Paused"):
+        forecast_start = now + timedelta(minutes=delay_minutes)
+    forecast_end = end + max(timedelta(0), forecast_start - start)
+    if record["status"] in ("Delayed", "Paused") and power > 0:
+        forecast_end = max(forecast_end, forecast_start + timedelta(hours=energy / power))
     available = max(0, (end - max(start, now)).total_seconds()) / 3600
-    result.update(status=record["status"], start=record["start"], ready_by=record["ready_by"],
+    result.update(forecast_start=forecast_start.isoformat(), forecast_ready_by=forecast_end.isoformat(),
+                  deadline_missed=now >= end and energy > 0,
+                  delay_minutes=delay_minutes if record["status"] in ("Delayed", "Paused") else 0,
+                  status=record["status"], start=record["start"], ready_by=record["ready_by"],
                   energy_kwh=round(energy, 3), projected_soc=round(projected_soc, 2), target_soc=target,
                   power_kw=power, can_finish=power * available + 0.01 >= energy,
-                  expected_end=(max(start, now) + timedelta(hours=energy / power)).isoformat() if power > 0 else None,
+                  expected_end=(forecast_start + timedelta(hours=energy / power)).isoformat() if power > 0 else None,
                   unserved_energy_kwh=round(max(0, energy - power * available), 3))
     return result
+
+
+def displayed_mode(settings, now, localize):
+    """Count a manual choice down without changing its persisted calendar date."""
+    mode = settings.get("mode", "Off")
+    record = settings.get("plan")
+    if mode in ("Off", "Auto", "Skip") or not record:
+        return mode
+    days = (localize(datetime.fromisoformat(record["start"])).date() - localize(now).date()).days
+    return MODES[2 + max(0, min(7, days))]

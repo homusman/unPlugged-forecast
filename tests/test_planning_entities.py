@@ -4,8 +4,8 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
-from datetime import time
+from unittest.mock import AsyncMock, patch
+from datetime import time, datetime, timezone
 
 try:
     import homeassistant
@@ -77,3 +77,17 @@ class PlanningEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plans["charge_energy"].native_value, 20)
         self.assertEqual(plans["charge_status"].native_value, "Window too short")
         self.assertEqual(plans["driving_energy"].native_value, 8)
+
+
+    async def test_selector_counts_down_and_sensor_exposes_delayed_start(self):
+        select, = await self.entities("select")
+        self.c.planning["car"] = {"mode": "In 2 nights", "plan": {"start": "2026-12-02T18:00:00+00:00"}}
+        with patch("homeassistant.util.dt.utcnow", return_value=datetime(2026, 12, 1, tzinfo=timezone.utc)), \
+             patch("homeassistant.util.dt.as_local", side_effect=lambda at: at):
+            self.assertEqual(select.current_option, "Tomorrow night")
+        self.c.add_listener = self.c.listeners.append
+        sensors = await self.entities("sensor")
+        sensor = next(entity for entity in sensors if entity.key == "next_charge")
+        self.c.charge_plans["car"] = {"status": "Paused", "start": "2026-12-01T18:00:00+00:00",
+                                      "forecast_start": "2026-12-02T21:30:00+00:00"}
+        self.assertEqual(sensor.native_value.isoformat(), "2026-12-02T21:30:00+00:00")

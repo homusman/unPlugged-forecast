@@ -157,7 +157,8 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.configure_charging_ev()
         self.c.async_refresh_history = AsyncMock()
         with patch.object(self.module, "async_track_state_change_event", return_value=lambda: None) as watch, \
-             patch.object(self.module, "async_track_time_interval", return_value=lambda: None):
+             patch.object(self.module, "async_track_time_interval", return_value=lambda: None), \
+             patch.object(self.module, "async_track_time_change", return_value=lambda: None):
             await self.c.async_start()
         self.assertIn("number.limit", watch.call_args.args[1])
         await self.c.async_stop()
@@ -236,3 +237,70 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.c._update_charge_plan(ev, end + timedelta(minutes=1), 50, 80, False, 0)
             self.c._update_charge_plan(ev, end + timedelta(minutes=2), 50, 80, False, 0)
             self.assertEqual(notify.call_count, 2)
+
+
+    async def test_overdue_forecast_stays_outside_current_interval_and_keeps_energy(self):
+        from datetime import timedelta
+        self.configure_charging_ev()
+        original = self.now - timedelta(hours=1)
+        for interval in (15, 30, 60):
+            self.c.entry.data["interval_minutes"] = interval
+            self.c.planning["car"] = {"mode": "Tonight", "plan": {
+                "start": original.isoformat(), "ready_by": (original + timedelta(hours=12)).isoformat(),
+                "status": "Scheduled"}}
+            for minute in (0, 5, 1440):
+                with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
+                    await self.publish_charge(minute)
+                sessions = build.call_args.kwargs["sessions"]
+                self.assertEqual(len(sessions), 1)
+                now = self.now + timedelta(minutes=minute)
+                self.assertEqual(sessions[0]["start"], now + timedelta(minutes=max(30, interval)))
+                energy = sessions[0]["power"] * (sessions[0]["end"] - sessions[0]["start"]).total_seconds() / 3600
+                self.assertAlmostEqual(energy, 20, places=5)
+                self.assertEqual(self.c.forecast[0]["value"], 1)
+                self.assertEqual(self.c.planning["car"]["plan"]["start"], original.isoformat())
+
+    async def test_partial_session_forecasts_remaining_energy_then_resumes_measured_power(self):
+        from datetime import timedelta
+        self.configure_charging_ev(power=3, soc=35)
+        self.c.planning["car"] = {"mode": "Tonight", "daily_kwh": 0}
+        await self.publish_charge()
+        self.assertEqual(self.c.ev_details[0]["energy_to_target_kwh"], 30)
+        self.states.update({"sensor.soc": 65, "sensor.ev": 0, "sensor.house": 1})
+        for minute in (180, 1440):
+            with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
+                await self.publish_charge(minute)
+            session, = build.call_args.kwargs["sessions"]
+            self.assertAlmostEqual(session["power"] * (session["end"] - session["start"]).total_seconds()/3600, 10, places=5)
+            self.assertEqual(self.c.charge_plans["car"]["status"], "Paused")
+            self.assertEqual(self.c.ev_details[0]["energy_to_target_kwh"], 10)
+            self.assertEqual(self.c.forecast[0]["value"], 1)
+        self.states.update({"sensor.ev": 3, "sensor.house": 4})
+        with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
+            await self.publish_charge(1441)
+        session, = build.call_args.kwargs["sessions"]
+        self.assertEqual(session["start"], self.now + timedelta(minutes=1441))
+        self.assertEqual(session["power"], 3)
+        self.assertEqual(self.c.charge_plans["car"]["status"], "Charging")
+
+    async def test_midnight_refreshes_entity_states_even_without_a_forecast(self):
+        from unittest.mock import Mock
+        listener = SimpleNamespace(hass=True, async_write_ha_state=Mock())
+        self.c.listeners.append(listener)
+        self.c.async_publish = AsyncMock()
+        await self.c._midnight()
+        self.c.async_publish.assert_awaited_once()
+        listener.async_write_ha_state.assert_called_once()
+
+
+    async def test_manual_selection_anchors_date_before_any_sensor_read(self):
+        self.configure_charging_ev()
+        # No publish/read is needed to bind a relative choice to an actual date.
+        self.c.async_publish = AsyncMock()
+        with patch.object(self.module.dt_util, "utcnow", return_value=self.now):
+            await self.c.async_set_plan("car", "mode", "In 2 nights")
+        record = self.c.planning["car"]["plan"]
+        from datetime import timedelta
+        self.assertEqual(self.module.dt_util.as_local(self.module.datetime.fromisoformat(record["start"])).date(),
+                         self.module.dt_util.as_local(self.now).date() + timedelta(days=2))
+        self.assertEqual(record["status"], "Scheduled")

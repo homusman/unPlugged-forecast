@@ -264,10 +264,11 @@ unPlugged Forecast device. Each configured EV now has:
 | Estimated daily driving energy | Learned estimate or configured fallback, with source metadata |
 
 Start by setting the window and fallback, then select **Auto** or a specific night.
-The selector records your last request; a relative label such as Tomorrow night
-is resolved to a concrete date once. Check **Next planned charge** for that retained
-date after midnight or a restart. Press Replan charge or choose a mode again to
-resolve a new date. Changing window times preserves the retained evening date.
+A relative choice is resolved to a concrete date once and persists across restart.
+The displayed choice counts down at local midnight: In 2 nights → Tomorrow night
+→ Tonight. The saved intention date does not change. Next planned charge shows
+the current forecasted start, which can be later while a session is delayed or paused.
+Press Replan charge or choose a mode again to resolve a new intention. Changing window times preserves the retained evening date.
 Off preserves the existing probabilistic forecasting. Skip omits future EV
 charging forecasts. Both still account for measured charging when it happens.
 
@@ -291,9 +292,14 @@ horizon.
 Actual charging takes precedence: current SoC and measured EVSE power determine
 remaining energy and duration, and an unplanned session consumes the existing
 intention instead of adding a second future session. Auto chooses another night
-after a completed charge stops. Manual completed plans stay completed. Missed
-or incomplete windows stay visible until you press Replan charge or select
-another night. No unnoticed daily rescheduling occurs.
+after a completed charge stops. Manual completed plans stay completed. Unstarted sessions become Delayed and
+interrupted sessions become Paused; neither clears the remaining obligation.
+Until measured charging resumes, their forecast start rolls forward by 30 minutes
+(or one forecast interval if longer), keeping charging outside the current interval.
+Current SoC determines remaining energy, and the forecast window extends as needed
+even beyond the original ready-by deadline. The original intention date/deadline
+remain visible as attributes, with deadline_missed indicating lateness. No manual
+replanning is needed to retain delayed or partial demand.
 
 Enable Charge reminders for one Home Assistant notification two hours before
 the scheduled start and another if the window is missed/incomplete. These are
@@ -306,3 +312,8 @@ commands an EVSE, or guarantees that an unplugged or separately restricted
 vehicle will charge. You still need to plug in and allow charging. Turning
 planning off restores the previous probabilistic model. For rollback, reinstall
 v0.2.13 through HACS and restart Core.
+
+Overdue demand has no automatic expiry. Reaching the target completes it; Off,
+Skip, or a new intention cancels/replaces it. A completed manual intention keeps
+its countdown label (normally Tonight) with status Completed and creates no new
+session. Auto remains Auto and selects the next night after charging stops.

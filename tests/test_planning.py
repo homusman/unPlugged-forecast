@@ -86,13 +86,16 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(next_plan["status"], "Scheduled")
         self.assertGreater(next_plan["start"], completed["start"])
 
-    def test_missed_and_incomplete_are_visible_without_silent_date_movement(self):
-        for active, expected in ((False, "Missed"), (True, "Incomplete")):
+    def test_overdue_intentions_keep_remaining_demand_without_moving_saved_date(self):
+        for active, expected in ((False, "Delayed"), (True, "Paused")):
             self.settings = {"mode": "Tonight"}
             first = self.update(active=active)
             late = self.update(self.now + timedelta(days=1))
             self.assertEqual(late["status"], expected)
             self.assertEqual(late["start"], first["start"])
+            self.assertTrue(late["deadline_missed"])
+            self.assertGreater(late["energy_kwh"], 0)
+            self.assertGreater(late["forecast_start"], (self.now + timedelta(days=1)).isoformat())
 
     def test_window_shortfall_and_missing_soc(self):
         self.settings = {"mode": "Tonight", "start_time": "23:00:00", "ready_time": "23:30:00"}
@@ -136,3 +139,55 @@ class PlanningTests(unittest.TestCase):
         same = self.update(soc=80, active=True)
         self.assertEqual(same["start"], complete["start"])
         self.assertEqual(same["status"], "Completed")
+
+
+    def test_delayed_start_rolls_forward_and_survives_restart(self):
+        self.settings = {"mode": "Tonight"}
+        first = self.update(self.now + timedelta(hours=9))
+        expected = self.now + timedelta(hours=9, minutes=30)
+        self.assertEqual(first["status"], "Delayed")
+        self.assertEqual(first["forecast_start"], expected.isoformat())
+        saved_start = self.settings["plan"]["start"]
+        self.settings = json.loads(json.dumps(self.settings))
+        later = self.update(self.now + timedelta(hours=9, minutes=20))
+        self.assertEqual(later["forecast_start"], (expected + timedelta(minutes=20)).isoformat())
+        self.assertEqual(self.settings["plan"]["start"], saved_start)
+
+    def test_partial_charge_keeps_only_the_soc_based_remaining_energy(self):
+        self.settings = {"mode": "Tonight", "daily_kwh": 0}
+        start = self.now + timedelta(hours=9)
+        first = self.update(start, soc=35, active=True, power=7)
+        self.assertEqual(first["energy_kwh"], 30)
+        paused = self.update(start + timedelta(hours=3), soc=65)
+        self.assertEqual(paused["energy_kwh"], 10)
+        self.assertEqual(paused["status"], "Paused")
+        late = self.update(start + timedelta(days=1), soc=65)
+        self.assertEqual(late["energy_kwh"], 10)
+        self.assertEqual(late["status"], "Paused")
+        self.assertTrue(late["deadline_missed"])
+        resumed = self.update(start + timedelta(days=1, hours=1), soc=65, active=True, power=3)
+        self.assertEqual(resumed["energy_kwh"], 10)
+        self.assertEqual(resumed["status"], "Charging")
+        self.assertEqual(resumed["forecast_start"], (start + timedelta(days=1, hours=1)).isoformat())
+
+    def test_manual_option_counts_down_at_local_midnight_without_mutating_date(self):
+        self.settings = {"mode": "In 2 nights"}
+        self.update()
+        saved = json.dumps(self.settings, sort_keys=True)
+        self.assertEqual(planning.displayed_mode(self.settings, self.now, lambda at: at.astimezone(TZ)), "In 2 nights")
+        next_midnight = datetime(2026, 11, 28, tzinfo=TZ).astimezone(UTC)
+        self.assertEqual(planning.displayed_mode(self.settings, next_midnight, lambda at: at.astimezone(TZ)), "Tomorrow night")
+        self.assertEqual(planning.displayed_mode(self.settings, next_midnight + timedelta(days=1), lambda at: at.astimezone(TZ)), "Tonight")
+        self.assertEqual(json.dumps(self.settings, sort_keys=True), saved)
+        for mode in ("Auto", "Off", "Skip"):
+            self.settings["mode"] = mode
+            self.assertEqual(planning.displayed_mode(self.settings, next_midnight, lambda at: at.astimezone(TZ)), mode)
+
+
+    def test_delayed_short_window_keeps_the_entire_remaining_obligation(self):
+        self.settings = {"mode": "Tonight", "start_time": "18:00:00", "ready_time": "18:30:00"}
+        result = self.update(self.now + timedelta(hours=9))
+        self.assertEqual(result["status"], "Delayed")
+        hours = (datetime.fromisoformat(result["forecast_ready_by"]) - datetime.fromisoformat(result["forecast_start"])).total_seconds()/3600
+        self.assertGreaterEqual(hours * result["power_kw"] + 1e-6, result["energy_kwh"])
+        self.assertFalse(result["can_finish"])
