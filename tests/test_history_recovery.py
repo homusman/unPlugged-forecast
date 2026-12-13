@@ -306,7 +306,7 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(record["status"], "Scheduled")
 
     async def test_completed_charge_and_lagging_evse_do_not_erase_household(self):
-        self.configure_charging_ev()
+        self.configure_charging_ev(power=7)
         self.c.planning["car"] = {"mode": "Tonight"}
         self.c.entry.data.update(live_correction_mode="inertia")
         await self.publish_charge()
