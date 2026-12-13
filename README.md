@@ -317,3 +317,7 @@ Overdue demand has no automatic expiry. Reaching the target completes it; Off,
 Skip, or a new intention cancels/replaces it. A completed manual intention keeps
 its countdown label (normally Tonight) with status Completed and creates no new
 session. Auto remains Auto and selects the next night after charging stops.
+
+## Zero baseline diagnostics
+
+Load forecast attributes now include `hourly_baseline_profile` (24 local hours, learned kW and contributing sample counts), `power_balance` (live household/EV consistency and fallback source), and the count of excluded inconsistent historical hours in `history_diagnostics`. Household power must include EV demand. Samples where EV power exceeds household by more than 250 W are not learned as zero. Live inconsistencies pause inertia learning and temporarily use a recent coherent non-EV load, otherwise the historical baseline or an explicitly uncertain household fallback. Genuine zero samples remain valid; no artificial load floor is added.

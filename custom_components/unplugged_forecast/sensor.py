@@ -91,6 +91,11 @@ class UnpluggedSensor(SensorEntity):
                 "updated_at": c.updated_at,
                 "input_health": c._input_health,
                 "history_diagnostics": dict(c.history_diagnostics),
+                "power_balance": dict(c.power_balance),
+                "hourly_baseline_profile": [
+                    {"hour": hour, "non_ev_kw": value, "samples": c._baseline_counts[hour]}
+                    for hour, value in enumerate(c._baseline or [None] * 24)
+                ],
                 "live_correction": dict(c.correction_diagnostics),
                 "forecast_interval_minutes": int(c.options["interval_minutes"]),
                 "daily_forecast_energy": daily_forecast_energy(

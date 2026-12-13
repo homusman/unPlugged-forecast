@@ -304,3 +304,38 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.module.dt_util.as_local(self.module.datetime.fromisoformat(record["start"])).date(),
                          self.module.dt_util.as_local(self.now).date() + timedelta(days=2))
         self.assertEqual(record["status"], "Scheduled")
+
+    async def test_completed_charge_and_lagging_evse_do_not_erase_household(self):
+        self.configure_charging_ev()
+        self.c.planning["car"] = {"mode": "Tonight"}
+        self.c.entry.data.update(live_correction_mode="inertia")
+        await self.publish_charge()
+        self.states.update({"sensor.house": 1, "sensor.soc": 80})
+        # EVSE still reports 7 kW while the house and SoC have already updated.
+        await self.publish_charge(1)
+        self.assertEqual(self.c.charge_plans["car"]["status"], "Completed")
+        self.assertEqual(self.c.ev_details[0]["energy_to_target_kwh"], 0)
+        self.assertTrue(all(point["value"] == 1 for point in self.c.forecast))
+        self.assertFalse(self.c.power_balance["coherent"])
+        self.assertFalse(self.c.correction_diagnostics["learning"])
+        self.states["sensor.ev"] = 0
+        await self.publish_charge(2)
+        self.assertTrue(self.c.power_balance["coherent"])
+        self.assertEqual(self.c.baseload_kw, 1)
+        self.assertTrue(all(point["value"] == 1 for point in self.c.forecast))
+
+    async def test_history_does_not_learn_clamped_zero_from_impossible_ev_power(self):
+        from datetime import timedelta
+        now = self.module.dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+        earlier = now - timedelta(days=1)
+        stats = {"sensor.house": [{"start": earlier, "mean": 1}, {"start": now, "mean": 1}],
+                 "sensor.ev": [{"start": earlier, "mean": 0}, {"start": now, "mean": 7}]}
+        self.c._input = lambda *args: 0
+        query = AsyncMock(return_value=(stats, {}))
+        self.c.async_publish = AsyncMock()
+        with patch.object(self.module, "get_instance", return_value=SimpleNamespace(async_add_executor_job=query)):
+            await self.c.async_refresh_history()
+        hour = self.module.dt_util.as_local(now).hour
+        self.assertEqual(self.c._baseline[hour], 1)
+        self.assertEqual(self.c._baseline_counts[hour], 1)
+        self.assertEqual(self.c.history_diagnostics["excluded_inconsistent_power_hours"], 1)

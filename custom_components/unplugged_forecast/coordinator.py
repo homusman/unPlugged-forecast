@@ -19,6 +19,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DEFAULT_EFFICIENCY, DEFAULT_INTERVAL
+from .baseload import non_ev_power
 from .planning import update_plan, window, MODES
 from .timeline import construct_forecast
 from .inertia import LoadInertia, correction_mode
@@ -100,6 +101,9 @@ class ForecastCoordinator:
         self._timer = None
         self._lock = asyncio.Lock()
         self._baseline = None
+        self._baseline_counts = [0] * 24
+        self._non_ev_last_good = None
+        self.power_balance = {}
         self._history_count = 0
         self.history_diagnostics = {"status": "waiting", "last_error": None}
         self._history_failures = 0
@@ -459,20 +463,29 @@ class ForecastCoordinator:
                     "ev_statistic_hours": len(ev_data),
                 })
                 daily_hours = [[] for _ in range(24)]
+                excluded_power_hours = 0
                 recent_start = now - timedelta(days=days)
                 for at, h in house.items():
                     if at < recent_start or at not in ev_data:
                         continue
-                    daily_hours[dt_util.as_local(at).hour].append(
-                        max(0.0, h - max(0.0, ev_data[at]))
-                    )
+                    non_ev = non_ev_power(h, ev_data[at])
+                    if non_ev is None:
+                        excluded_power_hours += 1
+                        continue
+                    daily_hours[dt_util.as_local(at).hour].append(non_ev)
                 baseline = [
                     sum(samples) / len(samples) if samples else None
                     for samples in daily_hours
                 ]
                 count = sum(len(samples) for samples in daily_hours)
                 self.history_diagnostics["matched_hours_returned"] = count
+                self.history_diagnostics["excluded_inconsistent_power_hours"] = excluded_power_hours
                 if not count:
+                    if excluded_power_hours:
+                        raise ValueError(
+                            f"No coherent household/EV history; excluded {excluded_power_hours} inconsistent hours. "
+                            "Household power must include EV charging; check input entities, units and timing"
+                        )
                     raise ValueError(
                         f"No overlapping hourly power statistics in the last {days} days "
                         f"(household {len(house)}, EV {len(ev_data)}); "
@@ -495,6 +508,7 @@ class ForecastCoordinator:
                 self._sessions = extract_sessions(power_rows, soc_history)
                 self._soc_history = soc_history
                 self._baseline = baseline
+                self._baseline_counts = [len(samples) for samples in daily_hours]
                 self._history_count = count
                 self.history_diagnostics.update({
                     "status": "ready", "last_error": None,
@@ -566,10 +580,27 @@ class ForecastCoordinator:
             horizon = int(opt["horizon_hours"])
             house = self._input(opt["house_load"], "power", now)
             measured_ev = max(0.0, self._input(opt["ev_power"], "power", now))
-            base_live = max(0.0, house - measured_ev)
             mode = correction_mode(opt)
             historical = self._baseline[dt_util.as_local(now).hour] if self._baseline else None
-            fresh = all(entity not in self._input_health for entity in (opt["house_load"], opt["ev_power"]))
+            base_live = non_ev_power(house, measured_ev)
+            coherent = base_live is not None
+            source = "coherent household minus EV"
+            if coherent:
+                self._non_ev_last_good = (now, base_live)
+            else:
+                previous = self._non_ev_last_good
+                grace = 60 * float(opt.get("input_grace_minutes", 10))
+                if previous and 0 <= (now - previous[0]).total_seconds() <= grace:
+                    base_live, source = previous[1], "last coherent non-EV load"
+                elif historical is not None:
+                    base_live, source = historical, "historical baseline"
+                else:
+                    base_live, source = max(0.0, house), "household fallback; non-EV load uncertain"
+            self.power_balance = {
+                "coherent": coherent, "household_kw": round(house, 3),
+                "ev_kw": round(measured_ev, 3), "non_ev_kw": round(base_live, 3), "source": source,
+            }
+            fresh = coherent and all(entity not in self._input_health for entity in (opt["house_load"], opt["ev_power"]))
             residual = base_live - historical if historical is not None and fresh else None
             correction = 0.0
             if mode == "inertia":
@@ -746,6 +777,8 @@ class ForecastCoordinator:
                 self.status = f"OK: {coverage}"
             if self.history_diagnostics["status"] == "retrying":
                 self.status += "; history retry pending: " + self.history_diagnostics["last_error"]
+            if not coherent:
+                self.status += "; EV power exceeds household; using " + source
             if self._input_health:
                 self.status += "; inputs: " + ", ".join(
                     f"{entity} {info['status']}"
