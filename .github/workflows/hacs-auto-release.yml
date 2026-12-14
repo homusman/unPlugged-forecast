@@ -35,6 +35,15 @@ jobs:
           python -m unittest discover -s tests -v
           python -m compileall -q custom_components
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test family card in a real browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+
       - name: Generate a versioned release snapshot
         id: version
         shell: bash

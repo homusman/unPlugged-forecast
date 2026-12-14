@@ -1,0 +1,40 @@
+set_charge_request:
+  name: Set charging request
+  description: Save a charging requirement atomically. It does not enable hardware control.
+  target:
+    entity:
+      integration: unplugged_forecast
+      domain: select
+  fields:
+    expected_revision:
+      description: Optional saved request revision; reject edits if someone else changed the plan.
+      selector:
+        text:
+    minimum_soc:
+      name: Required charge
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    finish_by:
+      name: Finish charging by
+      description: ISO date/time including timezone.
+      selector:
+        text:
+    mode:
+      name: Rough charging schedule
+      selector:
+        text:
+    custom_start:
+      name: Custom charging start
+      selector:
+        text:
+    control_mode:
+      name: Charging preference
+      selector:
+        select:
+          options:
+            - Automatic
+            - Charge now
+            - Paused

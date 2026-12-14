@@ -63,9 +63,14 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
         return {**result, "status": "Awaiting SoC"}
     capacity = float(ev["capacity_kwh"])
     record = settings.get("plan")
+    requested_finish = datetime.fromisoformat(settings["finish_by"]) if settings.get("finish_by") else None
+    if record and requested_finish:
+        record["ready_by"] = requested_finish.isoformat()
+        if record.get("status") == "Completed" and now < requested_finish and soc < target - 0.1:
+            record["status"] = "Scheduled"
     if record and (active or record.get("observed") or now >= datetime.fromisoformat(record["start"])) and soc >= target - 0.1:
         record["status"] = "Completed"
-    if record and record.get("status") == "Completed" and mode == "Auto" and not active:
+    if record and record.get("status") == "Completed" and mode == "Auto" and not active and not (requested_finish and now < requested_finish):
         settings["last_completed"] = record["start"]
         settings.pop("plan", None)
         record = None
@@ -86,6 +91,10 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
             start, end = custom_window(settings["custom_start"], settings, local.tzinfo)
         else:
             start, end = window(local.date() + timedelta(days=days), settings, ev, local.tzinfo)
+        if requested_finish:
+            if mode == "Auto" and start >= requested_finish and now < requested_finish:
+                start = now
+            end = requested_finish
         record = {"start": start.isoformat(), "ready_by": end.isoformat(), "status": "Scheduled"}
         settings["plan"] = record
     start, end = datetime.fromisoformat(record["start"]), datetime.fromisoformat(record["ready_by"])
@@ -93,6 +102,7 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
         reserve = min(float(ev["min_soc"]), max(0.0, target - 1))
         if (soc - reserve) * capacity / 100 < daily and localize(start).date() > local.date():
             start, end = window(local.date(), settings, ev, local.tzinfo)
+            end = requested_finish or end
             record.update(start=start.isoformat(), ready_by=end.isoformat(), status="Scheduled",
                           reason="Brought forward because current SoC risks the driving reserve")
             record.pop("notified", None)
@@ -102,7 +112,7 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
         ready = datetime.combine(local.date(), time.fromisoformat(settings.get("ready_time", "07:00:00")), tzinfo=local.tzinfo)
         if ready <= local:
             ready += timedelta(days=1)
-        end = ready.astimezone(UTC)
+        end = requested_finish or ready.astimezone(UTC)
         record.update(start=start.isoformat(), ready_by=end.isoformat(), observed=True)
     if active:
         record["observed"] = True

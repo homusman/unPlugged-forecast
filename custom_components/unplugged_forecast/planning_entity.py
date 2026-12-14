@@ -32,4 +32,12 @@ class PlanningEntity(Entity):
 
     @property
     def extra_state_attributes(self):
-        return dict(self.plan)
+        return {
+            **self.plan, "request_api_version": 1, "ev_id": self.ev["id"], "ev_name": self.ev["name"],
+            "minimum_soc": float(self.settings.get("minimum_soc", self.ev.get("max_soc", 80))),
+            "finish_by": self.settings.get("finish_by") or self.plan.get("ready_by"),
+            "control_mode": self.settings.get("control_mode", "Automatic"),
+            "request_updated_at": self.settings.get("request_updated_at"), "custom_start": self.settings.get("custom_start"),
+            "soc_entity": self.ev.get("soc_sensor"), "charge_limit_entity": self.ev.get("charge_limit_sensor"),
+            "configured_power_kw": self.ev.get("charge_power_kw"), "capacity_kwh": self.ev.get("capacity_kwh"),
+        }

@@ -331,3 +331,8 @@ Each EV’s **Charge schedule** dropdown includes **Custom date/time**. Set the 
 **Ready by** defines the next occurrence of that local time after the custom start. The usual **Charging starts** time only applies to relative/Auto scheduling; it does not move a custom start. Editing the custom date while Custom is selected replaces that intention. Editing it while another mode is selected only prepares the value for later.
 
 The custom intention survives restart and midnight, keeps its Custom dropdown label, and uses the existing overdue-delay and interrupted-charge remaining-energy rules. A completed custom session remains Completed until you choose/replan a new session or select Auto. This is forecast planning only; it never commands the EVSE.
+
+## Family EV charging
+
+A bundled family dashboard supports minimum charge, finish-by time and optional separately enabled HAEO charger control. Inputs can be connected later. See [setup, architecture and recovery](docs/family-charging.md).
+

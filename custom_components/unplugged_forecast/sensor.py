@@ -14,6 +14,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     async_add_entities([
         UnpluggedSensor(coordinator, "forecast", "Load forecast"),
+        UnpluggedSensor(coordinator, "household_forecast", "Household forecast without EV"),
         UnpluggedSensor(coordinator, "baseload", "Live non-EV baseload"),
         UnpluggedSensor(coordinator, "ev_load", "Live EV charging load"),
         UnpluggedSensor(coordinator, "status", "Forecast status"),
@@ -23,6 +24,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
                              ("charge_energy", "Planned charge energy"),
                              ("charge_status", "Charge plan status"),
                              ("driving_energy", "Estimated daily driving energy"))],
+        *[ChargingBridgeSensor(coordinator, ev, key, label) for ev in coordinator.evs
+          for key, label in (("required_soc", "Required SoC forecast"),
+                             ("charging_window", "Charging availability forecast"),
+                             ("maximum_soc", "Maximum SoC forecast"))],
     ])
 
 
@@ -66,6 +71,8 @@ class UnpluggedSensor(SensorEntity):
         c = self.coordinator
         if self.key == "daily_energy":
             return round(sum(c._baseline), 3) if self.available else None
+        if self.key == "household_forecast":
+            return round(c.baseload_kw, 3) if c.baseload_kw is not None else None
         if self.key == "forecast":
             return round(c.current_kw, 3) if c.current_kw is not None else None
         if self.key == "baseload":
@@ -82,9 +89,9 @@ class UnpluggedSensor(SensorEntity):
                 "profile_hours_available": sum(v is not None for v in (c._baseline or [])),
                 "description": "24-hour historical non-EV baseline; excludes EV forecasts and live correction",
             }
-        if self.key == "forecast":
+        if self.key in ("forecast", "household_forecast"):
             return {
-                "forecast": c.forecast,
+                "forecast": c.household_forecast if self.key == "household_forecast" else c.forecast,
                 "interpolation_mode": "previous",
                 "ev_predictions": c.ev_details,
                 "matched_history_hours": c._history_count,
@@ -99,7 +106,7 @@ class UnpluggedSensor(SensorEntity):
                 "live_correction": dict(c.correction_diagnostics),
                 "forecast_interval_minutes": int(c.options["interval_minutes"]),
                 "daily_forecast_energy": daily_forecast_energy(
-                    c.forecast, dt_util.utcnow(), int(c.options.get("horizon_hours", 48)),
+                    c.household_forecast if self.key == "household_forecast" else c.forecast, dt_util.utcnow(), int(c.options.get("horizon_hours", 48)),
                     dt_util.as_local,
                 ) if c.current_kw is not None else {},
             }
@@ -127,3 +134,21 @@ class ChargePlanSensor(PlanningEntity, SensorEntity):
             return self.plan.get("daily_driving_kwh")
         status = self.plan.get("status", "Off")
         return "Window too short" if status == "Scheduled" and not self.plan.get("can_finish", True) else status
+
+
+class ChargingBridgeSensor(PlanningEntity, SensorEntity):
+    def __init__(self, coordinator, ev, key, label):
+        super().__init__(coordinator, ev, key, label)
+        self.key = key
+        self._attr_native_unit_of_measurement = "kW" if key == "charging_window" else "%"
+        self._attr_device_class = SensorDeviceClass.POWER if key == "charging_window" else SensorDeviceClass.BATTERY
+
+    @property
+    def native_value(self):
+        return self.coordinator.charging_data(self.ev)[self.key][0]["value"]
+
+    @property
+    def extra_state_attributes(self):
+        return {**super().extra_state_attributes,
+                "forecast": self.coordinator.charging_data(self.ev)[self.key], "interpolation_mode": "previous",
+                "description": "Requirement/limit input for HAEO EV; not a charging command"}

@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DEFAULT_EFFICIENCY, DEFAULT_INTERVAL
 from .baseload import non_ev_power
+from .charging import CONTROL_MODES, prepare_request, charging_forecasts
 from .planning import update_plan, window, custom_window, MODES, RELATIVE_MODES
 from .timeline import construct_forecast
 from .inertia import LoadInertia, correction_mode
@@ -120,6 +121,7 @@ class ForecastCoordinator:
         self.baseload_kw = None
         self.ev_kw = None
         self.forecast = []
+        self.household_forecast = []
         self.ev_details = []
         self.status = "Waiting for history"
         self.updated_at = None
@@ -207,8 +209,33 @@ class ForecastCoordinator:
             self._saved_plan_signature = signature
             self._plan_store.async_delay_save(lambda: self.planning, 1)
 
+    async def async_apply_request(self, ev_id, changes):
+        ev = next((ev for ev in self.evs if ev["id"] == ev_id), None)
+        if ev is None:
+            raise ValueError("Unknown EV")
+        changes = dict(changes)
+        expected = changes.pop("expected_revision", None)
+        if expected is not None and expected != self.planning.get(ev_id, {}).get("request_updated_at", ""):
+            raise ValueError("The charging plan changed elsewhere; reload it before saving")
+        settings = prepare_request(self.planning.get(ev_id, {}), changes, ev, dt_util.utcnow(), dt_util.as_local)
+        self.planning[ev_id] = settings
+        await self.async_publish()
+        if self._plan_store is not None:
+            await self._plan_store.async_save(self.planning)
+        self._persist_plans()
+
+    def charging_data(self, ev):
+        settings = self.planning.get(ev["id"], {})
+        plan = self.charge_plans.get(ev["id"], {})
+        detail = next((item for item in self.ev_details if item.get("ev_id") == ev["id"]), {})
+        maximum = detail.get("target_soc", float(ev["max_soc"]))
+        return charging_forecasts(dt_util.utcnow(), int(self.options.get("horizon_hours", 48)), plan,
+                                  settings, ev, maximum, detail.get("soc"))
+
     async def async_set_plan(self, ev_id, key, value):
         """Change a forecasting intention only; never command a vehicle."""
+        if key in ("minimum_soc", "finish_by", "control_mode"):
+            return await self.async_apply_request(ev_id, {key: value})
         if ev_id not in {ev["id"] for ev in self.evs}:
             raise ValueError("Unknown EV")
         if key == "mode" and value not in MODES:
@@ -230,11 +257,13 @@ class ForecastCoordinator:
             if not math.isfinite(value) or not 0 <= value <= 100:
                 raise ValueError("Driving fallback must be between 0 and 100 kWh")
         settings = self.planning.setdefault(ev_id, {})
+        settings["request_updated_at"] = dt_util.utcnow().isoformat()
         if key != "replan":
             settings[key] = value
         if key in ("mode", "replan") or (key == "custom_start" and settings.get("mode") == "Custom date/time"):
             settings.pop("plan", None)
             mode = settings.get("mode", "Off")
+            settings.pop("finish_by", None)
             if mode not in ("Off", "Auto", "Skip") and (mode != "Custom date/time" or settings.get("custom_start")):
                 ev = next(ev for ev in self.evs if ev["id"] == ev_id)
                 local = dt_util.as_local(dt_util.utcnow())
@@ -267,7 +296,8 @@ class ForecastCoordinator:
         if soc is not None and ev["soc_sensor"] not in self._input_health:
             rows.append((now, soc))
         previous = self.charge_plans.get(ev["id"], {})
-        plan = update_plan(settings, ev, now, soc, target, active, power, rows, dt_util.as_local,
+        requested = float(settings.get("minimum_soc", target))
+        plan = update_plan(settings, ev, now, soc, requested, active, power, rows, dt_util.as_local,
                            delay_minutes=max(30, int(self.options["interval_minutes"])))
         if settings.get("reminders", False) and previous.get("start") and (
             plan["status"] == "Completed" or previous["start"] != plan.get("start")
@@ -312,7 +342,7 @@ class ForecastCoordinator:
             tuple((ev.get("target_soc"), ev.get("target_source"),
                    ev.get("charge_power_kw"), ev.get("active_assumed")) for ev in self.ev_details),
         )
-        signature += (json.dumps(self.charge_plans, sort_keys=True),)
+        signature += (json.dumps(self.charge_plans, sort_keys=True), json.dumps(self.planning, sort_keys=True))
         previous = self._last_emitted
         changed = (previous is None or previous[0] != signature[0]
                    or previous[3:] != signature[3:])
@@ -660,7 +690,7 @@ class ForecastCoordinator:
                     unavailable_evs.append(ev["name"])
                     self._update_charge_plan(ev, now, None, float(ev["max_soc"]), False, 0)
                     details.append({
-                        "name": ev["name"], "soc": None,
+                        "ev_id": ev["id"], "name": ev["name"], "soc": None,
                         "charge_probability": 0.0,
                         "energy_to_target_kwh": 0.0,
                         "expected_energy_kwh": 0.0,
@@ -701,6 +731,9 @@ class ForecastCoordinator:
                     start_iso = now.isoformat()
                     if unknown_target:
                         identity += "; target already reached, 1h provisional"
+                elif self.planning.get(ev["id"], {}).get("control_mode") == "Paused":
+                    probability, power, duration_h, start_iso = 0.0, float(ev["charge_power_kw"]), 0.0, plan.get("start")
+                    ac_kwh, identity = 0.0, "Charging paused"
                 elif plan["mode"] != "Off":
                     probability = 0.0
                     power = float(ev["charge_power_kw"])
@@ -748,7 +781,7 @@ class ForecastCoordinator:
                         })
                     start_iso = candidate_info[0]["start"] if candidate_info else None
                 details.append({
-                    "name": ev["name"], "soc": round(soc, 1),
+                    "ev_id": ev["id"], "name": ev["name"], "soc": round(soc, 1),
                     "target_soc": high, "target_source": target_source,
                     "charge_limit_entity": ev.get("charge_limit_sensor"),
                     "charge_power_kw": round(power, 3),
@@ -775,6 +808,13 @@ class ForecastCoordinator:
                 decay_minutes=float(opt.get("live_decay_minutes", 30)) if mode == "decay" else 0,
                 actual_house_kw=house,
                 correction_kw=correction,
+                correction_horizon_hours=float(opt.get("inertia_horizon_hours", 3)),
+            )
+            self.household_forecast = construct_forecast(
+                now=now, horizon_hours=horizon, interval_minutes=int(opt["interval_minutes"]),
+                base_by_hour=self._baseline, live_non_ev_kw=base_live, sessions=[], localize=dt_util.as_local,
+                decay_minutes=float(opt.get("live_decay_minutes", 30)) if mode == "decay" else 0,
+                actual_house_kw=house, correction_kw=correction,
                 correction_horizon_hours=float(opt.get("inertia_horizon_hours", 3)),
             )
             self.current_kw = house
@@ -807,6 +847,7 @@ class ForecastCoordinator:
             self.correction_diagnostics.update(learning=False, last_error=str(exc))
             self.status = f"Unavailable: {exc}"
             self.forecast = []
+            self.household_forecast = []
             self.current_kw = None
             _LOGGER.warning("unPlugged forecast error: %s", exc)
         self._notify()

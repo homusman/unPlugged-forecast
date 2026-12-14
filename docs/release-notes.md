@@ -1,9 +1,9 @@
-# unPlugged Forecast — custom charging date/time
+# Family EV charging
 
-Adds **Custom date/time** to each EV’s **Charge schedule** dropdown and a **Custom charging start** date/time control on the same device. Choose any calendar date and time; the value persists as an absolute timezone-aware instant and does not count down or shift at midnight.
+- Bundled **Family EV Charging** dashboard card, with visual editor, mobile layout, ready-by date/time, minimum required SoC, rough day/Auto/custom scheduling and confirmed atomic saves.
+- Configurable inputs can be connected later. Planning works before a charger API is available; no physical charger writes occur in unPlugged.
+- New minimum, deadline and preference GUI entities, plus separate required/maximum SoC and availability forecast sensors for HAEO's native EV element.
+- Household-only forecast avoids double counting EV energy when using a native EV topology element.
+- Preserves existing schedules and combined forecast. Exact future deadlines remain active after the minimum is reached, and can reopen if SoC falls before departure.
 
-Set the date/time and select Custom in either order. Without a chosen date the plan reports **Choose custom date/time** rather than inventing a session. Editing the date changes the active intention only in Custom mode. The existing **Ready by** time selects the next local deadline after the custom start; **Charging starts** does not override it.
-
-Custom sessions retain existing rolling delay, partial-charge remaining-energy and completion behaviour. Completion stays Completed until explicitly replanned or switched to Auto. Existing modes and the household baseline safeguards are retained. No charging commands are sent.
-
-Update through Marketplace/HACS and restart Core, then open the unPlugged device to find the new date/time control. Tests cover persistence, timezone offsets, midnight, explicit activation, delayed/partial/completed sessions and HA entity registration.
+See [the complete setup and recovery guide](family-charging.md). Optional physical control is separately enabled in HAEO Dispatch v0.2.17; the optional EV maximum field is in HAEO Homusman v0.7.9. No production configuration is changed automatically.

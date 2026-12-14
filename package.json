@@ -1,0 +1,1 @@
+{"name":"unplugged-family-charging-tests","private":true,"type":"module","scripts":{"test":"node --test tests/frontend/*.test.js"},"devDependencies":{"@playwright/test":"1.59.1"}}
