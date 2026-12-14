@@ -5,8 +5,8 @@ class FamilyChargeCard extends HTMLElement {
   setConfig(config){this._config={...config};this._selected=config.schedule_entity;this._render();}
   static getConfigElement(){return document.createElement("unplugged-charge-card-editor");}
   static getStubConfig(hass){return {schedule_entity:profiles(hass)[0]?.id};}
-  getCardSize(){return 7;}
-  getGridOptions(){return {columns:12,min_columns:6,rows:9,min_rows:7};}
+  getCardSize(){return 12;}
+  getGridOptions(){return {columns:12,min_columns:6,rows:"auto"};}
   set hass(hass){this._hass=hass;if(!this.shadowRoot.querySelector("ha-card"))this._render();this._update();}
   _zone(){return this._hass?.config?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;}
   _state(id){return id ? this._hass?.states?.[id] : undefined;}
@@ -18,12 +18,12 @@ class FamilyChargeCard extends HTMLElement {
   _message(text){this._text("message",text);}
   _render(){
     this.shadowRoot.innerHTML=`<style>
-      :host{display:block;height:100%;color:var(--primary-text-color,#172b32);font-family:var(--paper-font-body1_-_font-family,inherit)}
-      ha-card{display:block;box-sizing:border-box;padding:22px;background:var(--ha-card-background,var(--card-background-color,#fff));border-radius:var(--ha-card-border-radius,16px);height:100%;overflow:hidden}
+      :host{display:block;color:var(--primary-text-color,#172b32);font-family:var(--paper-font-body1_-_font-family,inherit)}
+      ha-card{display:block;box-sizing:border-box;padding:22px;background:var(--ha-card-background,var(--card-background-color,#fff));border-radius:var(--ha-card-border-radius,16px);min-height:100%;height:auto;overflow:hidden}
       *{box-sizing:border-box}.header{display:flex;justify-content:space-between;align-items:center;gap:12px}.header h2{margin:0;font-size:24px;font-weight:650}.car{max-width:55%;font-size:15px}
       .state{margin:20px 0 6px;font-size:20px;font-weight:600}.detail,.help,.info{color:var(--secondary-text-color,#52636c);font-size:14px;line-height:1.5}.meter{height:12px;background:var(--divider-color,#dde6e6);border-radius:8px;overflow:hidden;margin:12px 0 8px}.meter span{display:block;height:100%;background:var(--primary-color,#159e85);width:0%;transition:width .25s}.soc{display:flex;justify-content:space-between;gap:12px;font-size:14px}.soc strong{font-size:20px}
       form{margin-top:24px}label{display:block;font-size:16px;font-weight:600;margin-bottom:16px}label small{display:block;font-weight:400;color:var(--secondary-text-color,#52636c);font-size:13px;margin-top:5px}
-      input,select,button{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--divider-color,#c9d4d8);background:var(--card-background-color,#fff);min-height:46px;max-width:100%}input,select{padding:9px 12px;width:100%;margin-top:7px}input[type=number]{width:100px;font-size:22px}button{padding:10px 14px;cursor:pointer;font-weight:550}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--primary-color,#159e85);outline-offset:2px}button:disabled{opacity:.5;cursor:default}.presets,.actions{display:flex;gap:8px;flex-wrap:wrap}.presets{margin-top:8px}.presets button{min-height:40px;padding:6px 10px;font-size:13px}.primary{background:var(--primary-color,#159e85);color:var(--text-primary-color,#fff);border-color:transparent;width:100%;margin:8px 0 14px}.actions button{flex:1;min-width:95px}.control{margin-top:22px;border-top:1px solid var(--divider-color,#dde6e6);padding-top:18px}.control h3{font-size:16px;margin:0 0 10px}.info{margin:8px 0 14px}details{margin-top:18px}summary{min-height:36px;cursor:pointer;color:var(--secondary-text-color,#52636c)}details label{margin-top:12px;font-size:14px}.message{margin-top:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;min-height:22px}.warning{color:var(--warning-color,#9c6500)}.foot{font-size:12px;margin-top:18px;color:var(--secondary-text-color,#52636c)}[hidden]{display:none!important}
+      input,select,button{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--divider-color,#c9d4d8);background:var(--card-background-color,#fff);min-height:46px;max-width:100%}input,select{padding:9px 12px;width:100%;margin-top:7px}input[type=number]{width:100px;font-size:22px}button{padding:10px 14px;cursor:pointer;font-weight:550}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--primary-color,#159e85);outline-offset:2px}button:disabled{opacity:.5;cursor:default}.actions button[aria-pressed="true"]{border:2px solid var(--primary-color,#159e85)}.presets,.actions{display:flex;gap:8px;flex-wrap:wrap}.presets{margin-top:8px}.presets button{min-height:40px;padding:6px 10px;font-size:13px}.primary{background:var(--primary-color,#159e85);color:var(--text-primary-color,#fff);border-color:transparent;width:100%;margin:8px 0 14px}.actions button{flex:1;min-width:95px}.control{margin-top:22px;border-top:1px solid var(--divider-color,#dde6e6);padding-top:18px}.control h3{font-size:16px;margin:0 0 10px}.info{margin:8px 0 14px}details{margin-top:18px}summary{min-height:36px;cursor:pointer;color:var(--secondary-text-color,#52636c)}details label{margin-top:12px;font-size:14px}.message{margin-top:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;min-height:22px}.warning{color:var(--warning-color,#9c6500)}.foot{font-size:12px;margin-top:18px;color:var(--secondary-text-color,#52636c)}[hidden]{display:none!important}
       @media(max-width:360px){ha-card{padding:16px}.header h2{font-size:21px}.car{max-width:65%}.actions button{min-width:80px}}
     </style><ha-card>
       <div class="header"><h2 data-view="title">Car charging</h2><select class="car" aria-label="Car"></select></div>
@@ -54,7 +54,8 @@ class FamilyChargeCard extends HTMLElement {
     const root=this.shadowRoot,zone=this._zone();
     root.querySelector('[name="minimum"]').value=String(data.minimum_soc ?? 80);
     root.querySelector('[name="finish"]').value=data.finish_by ? wallTime(data.finish_by,zone) : tomorrow(7,zone);
-    root.querySelector('[name="schedule"]').value=["Off","Skip"].includes(data.mode) || !data.mode ? "Tonight" : data.mode;
+    const mode=this._request()?.state || data.mode;
+    root.querySelector('[name="schedule"]').value=["Off","Skip"].includes(mode) || !mode ? "Tonight" : mode;
     root.querySelector('[name="custom"]').value=data.custom_start ? wallTime(data.custom_start,zone) : data.start ? wallTime(data.start,zone) : "";
     this._baseRevision=data.request_updated_at || "";this._showCustom();
   }
@@ -87,7 +88,10 @@ class FamilyChargeCard extends HTMLElement {
     const missing=controller?.attributes.missing_bindings || [];
     this._text("control-detail",!controller ? "Charger control is not connected yet. Plans can still be saved." : missing.length ? "Setup is incomplete. Add the remaining charger bindings in HAEO Dispatch → Configure." : !enabled ? "Automatic control is off. Enable it only after the charger and HAEO bindings have been checked." : control?.attributes.reason || "Automatic charger control is enabled.");
     const enable=this.shadowRoot.querySelector('[data-action="enable"]');enable.hidden=!controller || enabled || !!missing.length;
-    for(const button of this.shadowRoot.querySelectorAll(".actions button"))button.disabled=this._busy || !valid || !enabled || (!!this._dirty && button.dataset.action!=="pause");
+    for(const button of this.shadowRoot.querySelectorAll(".actions button")){
+      button.disabled=this._busy || !valid || !enabled || (!!this._dirty && button.dataset.action!=="pause");
+      button.setAttribute("aria-pressed",String(({automatic:"Automatic",now:"Charge now",pause:"Paused"})[button.dataset.action]===(data.control_mode || "Automatic")));
+    }
     for(const input of this.shadowRoot.querySelectorAll("form input,form select,button.primary,.presets button"))input.disabled=this._busy || !valid;
     this.shadowRoot.querySelector('[data-action="reload"]').hidden=!this._dirty || this._baseRevision===(data.request_updated_at || "");
   }

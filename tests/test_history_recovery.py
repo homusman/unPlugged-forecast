@@ -372,3 +372,15 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "timezone"):
             await self.c.async_set_plan("car", "custom_start", "2026-12-20T18:00:00")
         self.assertNotIn("custom_start", self.c.planning["car"])
+
+    async def test_family_request_rejects_stale_revision_without_mutation(self):
+        self.c.evs=[{"id":"car","start_hour":18,"max_soc":80}]
+        self.c.planning={"car":{"mode":"Off","minimum_soc":50,"request_updated_at":"v2"}}
+        with self.assertRaisesRegex(ValueError,"changed elsewhere"):
+            await self.c.async_apply_request("car",{"expected_revision":"v1","minimum_soc":65})
+        self.assertEqual(self.c.planning["car"]["minimum_soc"],50)
+        self.c.async_publish.assert_not_awaited()
+        self.c._persist_plans=lambda:None
+        await self.c.async_apply_request("car",{"expected_revision":"v2","minimum_soc":65})
+        self.assertEqual(self.c.planning["car"]["minimum_soc"],65)
+        self.c.async_publish.assert_awaited_once()
