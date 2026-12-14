@@ -33,11 +33,11 @@ class PlanningEntityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_control_is_on_the_existing_device_and_has_stable_id(self):
         controls = []
-        for platform in ("select", "time", "number", "switch", "button"):
+        for platform in ("select", "time", "datetime", "number", "switch", "button"):
             controls.extend(await self.entities(platform))
-        self.assertEqual(len(controls), 6)
+        self.assertEqual(len(controls), 7)
         ids = [entity.unique_id for entity in controls]
-        self.assertEqual(len(set(ids)), 6)
+        self.assertEqual(len(set(ids)), 7)
         for entity in controls:
             self.assertEqual(entity.device_info["identifiers"], {("unplugged_forecast", "hub")})
             self.assertTrue(entity.unique_id.startswith("hub_car_"))
@@ -91,3 +91,15 @@ class PlanningEntityTests(unittest.IsolatedAsyncioTestCase):
         self.c.charge_plans["car"] = {"status": "Paused", "start": "2026-12-01T18:00:00+00:00",
                                       "forecast_start": "2026-12-02T21:30:00+00:00"}
         self.assertEqual(sensor.native_value.isoformat(), "2026-12-02T21:30:00+00:00")
+
+    async def test_custom_datetime_control_is_explicit_and_sends_aware_value(self):
+        control, = await self.entities("datetime")
+        self.assertIsNone(control.native_value)
+        value = datetime(2026, 12, 20, 8, 45, tzinfo=timezone.utc)
+        await control.async_set_value(value)
+        self.c.async_set_plan.assert_awaited_with("car", "custom_start", value.isoformat())
+        self.c.planning["car"] = {"mode": "Custom date/time", "custom_start": value.isoformat()}
+        self.assertEqual(control.native_value, value)
+        select, = await self.entities("select")
+        self.assertIn("Custom date/time", select.options)
+        self.assertEqual(select.current_option, "Custom date/time")

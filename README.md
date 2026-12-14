@@ -252,8 +252,9 @@ unPlugged Forecast device. Each configured EV now has:
 
 | Entity | Purpose |
 | --- | --- |
-| Charge schedule | Off / Auto / Tonight / Tomorrow night / In 2–7 nights / Skip |
-| Charging starts | Local start time; defaults to the EV's configured start hour |
+| Charge schedule | Off / Auto / Tonight / Tomorrow night / In 2–7 nights / Custom date/time / Skip |
+| Charging starts | Local start time for relative schedules; defaults to the EV's configured start hour |
+| Custom charging start | Absolute date and time used by Custom date/time mode |
 | Ready by | Local deadline; defaults to 07:00 |
 | Daily driving fallback | Default 8 kWh/day until enough SoC history exists |
 | Charge reminders | Opt-in Home Assistant persistent notifications |
@@ -321,3 +322,12 @@ session. Auto remains Auto and selects the next night after charging stops.
 ## Zero baseline diagnostics
 
 Load forecast attributes now include `hourly_baseline_profile` (24 local hours, learned kW and contributing sample counts), `power_balance` (live household/EV consistency and fallback source), and the count of excluded inconsistent historical hours in `history_diagnostics`. Household power must include EV demand. Samples where EV power exceeds household by more than 250 W are not learned as zero. Live inconsistencies pause inertia learning and temporarily use a recent coherent non-EV load, otherwise the historical baseline or an explicitly uncertain household fallback. Genuine zero samples remain valid; no artificial load floor is added.
+
+
+## Custom charging date and time
+
+Each EV’s **Charge schedule** dropdown includes **Custom date/time**. Set the **Custom charging start** date/time control on the same device, then select this mode (either order works). The picker uses Home Assistant’s local display time and stores an absolute timezone-aware instant. Selecting Custom without a value shows **Choose custom date/time** and creates no assumed session.
+
+**Ready by** defines the next occurrence of that local time after the custom start. The usual **Charging starts** time only applies to relative/Auto scheduling; it does not move a custom start. Editing the custom date while Custom is selected replaces that intention. Editing it while another mode is selected only prepares the value for later.
+
+The custom intention survives restart and midnight, keeps its Custom dropdown label, and uses the existing overdue-delay and interrupted-charge remaining-energy rules. A completed custom session remains Completed until you choose/replan a new session or select Auto. This is forecast planning only; it never commands the EVSE.

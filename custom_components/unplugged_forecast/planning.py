@@ -4,7 +4,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone, time
 import math
 
-MODES = ["Off", "Auto", "Tonight", "Tomorrow night", *[f"In {day} nights" for day in range(2, 8)], "Skip"]
+RELATIVE_MODES = ["Tonight", "Tomorrow night", *[f"In {day} nights" for day in range(2, 8)]]
+MODES = ["Off", "Auto", *RELATIVE_MODES, "Custom date/time", "Skip"]
 UTC = timezone.utc
 
 
@@ -31,6 +32,22 @@ def window(day, settings, ev, tz):
     return start.astimezone(UTC), end.astimezone(UTC)
 
 
+def custom_window(value, settings, tz):
+    """Keep an absolute custom start and apply the next local ready-by time."""
+    start = datetime.fromisoformat(value)
+    if start.tzinfo is None or start.utcoffset() is None:
+        raise ValueError("Custom charging start must include a timezone")
+    local = start.astimezone(tz)
+    end = datetime.combine(local.date(), time.fromisoformat(settings.get("ready_time", "07:00:00")), tzinfo=tz)
+    if end.astimezone(UTC) <= start.astimezone(UTC):
+        repeated = end.replace(fold=1)
+        if repeated.astimezone(UTC) > start.astimezone(UTC):
+            end = repeated
+        else:
+            end += timedelta(days=1)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
 def update_plan(settings, ev, now, soc, target, active, measured_power, rows, localize, delay_minutes=30):
     """Update a JSON-compatible intention in place and return its forecast diagnostics."""
     mode = settings.get("mode", "Off")
@@ -53,6 +70,8 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
         settings.pop("plan", None)
         record = None
     if record is None:
+        if mode == "Custom date/time" and not settings.get("custom_start"):
+            return {**result, "status": "Choose custom date/time"}
         if mode == "Auto":
             reserve = min(float(ev["min_soc"]), max(0.0, target - 1))
             usable = max(0, (soc - reserve) * capacity / 100)
@@ -61,9 +80,12 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
             days = max(0, min(30, math.floor(usable / daily) - 1)) if daily > 0 else 0
             if soc >= target - 0.1 and days == 0:
                 days = 1
+        elif mode != "Custom date/time":
+            days = RELATIVE_MODES.index(mode)
+        if mode == "Custom date/time":
+            start, end = custom_window(settings["custom_start"], settings, local.tzinfo)
         else:
-            days = MODES.index(mode) - 2
-        start, end = window(local.date() + timedelta(days=days), settings, ev, local.tzinfo)
+            start, end = window(local.date() + timedelta(days=days), settings, ev, local.tzinfo)
         record = {"start": start.isoformat(), "ready_by": end.isoformat(), "status": "Scheduled"}
         settings["plan"] = record
     start, end = datetime.fromisoformat(record["start"]), datetime.fromisoformat(record["ready_by"])
@@ -120,7 +142,7 @@ def displayed_mode(settings, now, localize):
     """Count a manual choice down without changing its persisted calendar date."""
     mode = settings.get("mode", "Off")
     record = settings.get("plan")
-    if mode in ("Off", "Auto", "Skip") or not record:
+    if mode in ("Off", "Auto", "Skip", "Custom date/time") or not record:
         return mode
     days = (localize(datetime.fromisoformat(record["start"])).date() - localize(now).date()).days
-    return MODES[2 + max(0, min(7, days))]
+    return RELATIVE_MODES[max(0, min(len(RELATIVE_MODES) - 1, days))]

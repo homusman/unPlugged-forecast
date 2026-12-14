@@ -7,7 +7,7 @@ from homeassistant.const import Platform
 
 from .coordinator import ForecastCoordinator
 
-PLATFORMS = [Platform.SENSOR, Platform.SELECT, Platform.TIME, Platform.NUMBER, Platform.SWITCH, Platform.BUTTON]
+PLATFORMS = [Platform.SENSOR, Platform.SELECT, Platform.TIME, Platform.DATETIME, Platform.NUMBER, Platform.SWITCH, Platform.BUTTON]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

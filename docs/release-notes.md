@@ -1,7 +1,9 @@
-# unPlugged Forecast — protect household baseline around EV charging transitions
+# unPlugged Forecast — custom charging date/time
 
-Reject physically inconsistent historical samples where EVSE power exceeds total household power by more than 250 W instead of clamping their difference to zero and learning it as household baseload. A live mismatch, including EVSE readings lagging behind a completed charge, pauses inertia learning and uses a bounded recent coherent non-EV reading, then the historical baseline or an explicitly uncertain household fallback. A completed EV session still ends its own charging demand without clearing the independent household baseline. Partial/overdue plans and valid zero-load samples are unchanged.
+Adds **Custom date/time** to each EV’s **Charge schedule** dropdown and a **Custom charging start** date/time control on the same device. Choose any calendar date and time; the value persists as an absolute timezone-aware instant and does not count down or shift at midnight.
 
-Adds hourly baseline values and sample counts, excluded inconsistent-hour counts, live household/EV power balance and fallback provenance to Load forecast attributes. This also helps identify a genuinely low baseline versus an input or learning problem. Household power must include EV consumption; a source that already excludes EVs is not a valid input for automatic EV subtraction. No artificial minimum household load is imposed.
+Set the date/time and select Custom in either order. Without a chosen date the plan reports **Choose custom date/time** rather than inventing a session. Editing the date changes the active intention only in Custom mode. The existing **Ready by** time selects the next local deadline after the custom start; **Charging starts** does not override it.
 
-This fixes a reproducible transition/learning failure; the supplied log alone did not establish the cause of the reported overnight zero forecast. Update through HACS and restart Core. History refresh recalculates the baseline from Recorder; no Recorder data is changed. Full history/session regression tests gate the release.
+Custom sessions retain existing rolling delay, partial-charge remaining-energy and completion behaviour. Completion stays Completed until explicitly replanned or switched to Auto. Existing modes and the household baseline safeguards are retained. No charging commands are sent.
+
+Update through Marketplace/HACS and restart Core, then open the unPlugged device to find the new date/time control. Tests cover persistence, timezone offsets, midnight, explicit activation, delayed/partial/completed sessions and HA entity registration.

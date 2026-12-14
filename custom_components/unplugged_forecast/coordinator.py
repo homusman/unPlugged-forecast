@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DEFAULT_EFFICIENCY, DEFAULT_INTERVAL
 from .baseload import non_ev_power
-from .planning import update_plan, window, MODES
+from .planning import update_plan, window, custom_window, MODES, RELATIVE_MODES
 from .timeline import construct_forecast
 from .inertia import LoadInertia, correction_mode
 from .learning import (
@@ -213,13 +213,18 @@ class ForecastCoordinator:
             raise ValueError("Unknown EV")
         if key == "mode" and value not in MODES:
             raise ValueError("Invalid planning mode")
-        if key not in ("mode", "start_time", "ready_time", "daily_kwh", "reminders", "replan"):
+        if key not in ("mode", "start_time", "ready_time", "custom_start", "daily_kwh", "reminders", "replan"):
             raise ValueError("Invalid planning setting")
         if key in ("start_time", "ready_time"):
             parsed = time.fromisoformat(value)
             if parsed.tzinfo is not None:
                 raise ValueError("Charging times must be local wall times")
             value = parsed.replace(microsecond=0).isoformat()
+        if key == "custom_start":
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError("Custom charging start must include a timezone")
+            value = parsed.astimezone(dt_util.UTC).replace(microsecond=0).isoformat()
         if key == "daily_kwh":
             value = float(value)
             if not math.isfinite(value) or not 0 <= value <= 100:
@@ -227,19 +232,27 @@ class ForecastCoordinator:
         settings = self.planning.setdefault(ev_id, {})
         if key != "replan":
             settings[key] = value
-        if key in ("mode", "replan"):
+        if key in ("mode", "replan") or (key == "custom_start" and settings.get("mode") == "Custom date/time"):
             settings.pop("plan", None)
             mode = settings.get("mode", "Off")
-            if mode not in ("Off", "Auto", "Skip"):
+            if mode not in ("Off", "Auto", "Skip") and (mode != "Custom date/time" or settings.get("custom_start")):
                 ev = next(ev for ev in self.evs if ev["id"] == ev_id)
                 local = dt_util.as_local(dt_util.utcnow())
-                start, end = window(local.date() + timedelta(days=MODES.index(mode) - 2), settings, ev, local.tzinfo)
+                if mode == "Custom date/time":
+                    start, end = custom_window(settings["custom_start"], settings, local.tzinfo)
+                else:
+                    start, end = window(local.date() + timedelta(days=RELATIVE_MODES.index(mode)), settings, ev, local.tzinfo)
                 settings["plan"] = {"start": start.isoformat(), "ready_by": end.isoformat(), "status": "Scheduled"}
         elif key in ("start_time", "ready_time") and settings.get("plan"):
             ev = next(ev for ev in self.evs if ev["id"] == ev_id)
             original = dt_util.as_local(datetime.fromisoformat(settings["plan"]["start"]))
-            start, end = window(original.date(), settings, ev, original.tzinfo)
-            settings["plan"].update(start=start.isoformat(), ready_by=end.isoformat())
+            if settings.get("mode") == "Custom date/time":
+                if key == "ready_time":
+                    start, end = custom_window(settings["plan"]["start"], settings, original.tzinfo)
+                    settings["plan"].update(ready_by=end.isoformat())
+            else:
+                start, end = window(original.date(), settings, ev, original.tzinfo)
+                settings["plan"].update(start=start.isoformat(), ready_by=end.isoformat())
         if (key == "reminders" and not value) or (key == "mode" and value in ("Off", "Skip")):
             persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{self.entry.entry_id}_{ev_id}")
         await self.async_publish()

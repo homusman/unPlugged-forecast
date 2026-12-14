@@ -339,3 +339,36 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.c._baseline[hour], 1)
         self.assertEqual(self.c._baseline_counts[hour], 1)
         self.assertEqual(self.c.history_diagnostics["excluded_inconsistent_power_hours"], 1)
+
+    async def test_custom_date_is_prepared_without_enabling_and_edit_replaces_only_custom_plan(self):
+        from datetime import timedelta
+        self.configure_charging_ev()
+        self.c.async_publish = AsyncMock()
+        at = self.now + timedelta(days=4, hours=2, minutes=35)
+        await self.c.async_set_plan("car", "custom_start", at.isoformat())
+        self.assertEqual(self.c.planning["car"].get("mode", "Off"), "Off")
+        self.assertNotIn("plan", self.c.planning["car"])
+        await self.c.async_set_plan("car", "mode", "Custom date/time")
+        record = self.c.planning["car"]["plan"]
+        self.assertEqual(self.module.datetime.fromisoformat(record["start"]), at)
+        original = record["start"]
+        await self.c.async_set_plan("car", "start_time", "23:00:00")
+        self.assertEqual(self.c.planning["car"]["plan"]["start"], original)
+        await self.c.async_set_plan("car", "ready_time", "20:00:00")
+        self.assertEqual(self.c.planning["car"]["plan"]["start"], original)
+        changed = at + timedelta(days=1)
+        await self.c.async_set_plan("car", "custom_start", changed.isoformat())
+        self.assertEqual(self.module.datetime.fromisoformat(self.c.planning["car"]["plan"]["start"]), changed)
+        await self.c.async_set_plan("car", "mode", "Tomorrow night")
+        relative = self.c.planning["car"]["plan"]["start"]
+        await self.c.async_set_plan("car", "custom_start", at.isoformat())
+        self.assertEqual(self.c.planning["car"]["plan"]["start"], relative)
+
+    async def test_custom_mode_without_date_waits_and_naive_edits_are_rejected_before_mutation(self):
+        self.configure_charging_ev()
+        self.c.async_publish = AsyncMock()
+        await self.c.async_set_plan("car", "mode", "Custom date/time")
+        self.assertNotIn("plan", self.c.planning["car"])
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            await self.c.async_set_plan("car", "custom_start", "2026-12-20T18:00:00")
+        self.assertNotIn("custom_start", self.c.planning["car"])

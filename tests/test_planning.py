@@ -39,7 +39,7 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(first["ready_by"], later["ready_by"])
 
     def test_each_manual_option_offsets_the_calendar_date(self):
-        for offset, mode in enumerate(planning.MODES[2:-1]):
+        for offset, mode in enumerate(planning.RELATIVE_MODES):
             self.settings = {"mode": mode}
             result = self.update()
             day = datetime.fromisoformat(result["start"]).astimezone(TZ).date()
@@ -191,3 +191,53 @@ class PlanningTests(unittest.TestCase):
         hours = (datetime.fromisoformat(result["forecast_ready_by"]) - datetime.fromisoformat(result["forecast_start"])).total_seconds()/3600
         self.assertGreaterEqual(hours * result["power_kw"] + 1e-6, result["energy_kwh"])
         self.assertFalse(result["can_finish"])
+
+
+class CustomScheduleTests(unittest.TestCase):
+    setUp = PlanningTests.setUp
+    update = PlanningTests.update
+    def test_custom_waits_for_explicit_date_and_keeps_mode_label(self):
+        self.settings = {"mode": "Custom date/time"}
+        self.assertEqual(self.update()["status"], "Choose custom date/time")
+        self.assertNotIn("plan", self.settings)
+        self.assertEqual(planning.displayed_mode(self.settings, self.now, lambda at: at.astimezone(TZ)), "Custom date/time")
+
+    def test_arbitrary_local_start_persists_across_midnight_and_restart(self):
+        start = datetime(2026, 12, 15, 14, 35, tzinfo=TZ)
+        self.settings = {"mode": "Custom date/time", "custom_start": start.isoformat(), "ready_time": "18:00:00"}
+        first = self.update()
+        self.assertEqual(datetime.fromisoformat(first["start"]), start)
+        self.assertEqual(datetime.fromisoformat(first["ready_by"]).astimezone(TZ).hour, 18)
+        self.settings = json.loads(json.dumps(self.settings))
+        later = self.update(self.now + timedelta(days=1))
+        self.assertEqual(later["start"], first["start"])
+        self.assertEqual(planning.displayed_mode(self.settings, self.now + timedelta(days=1), lambda at: at.astimezone(TZ)), "Custom date/time")
+
+    def test_custom_delayed_partial_and_completion_use_existing_semantics(self):
+        self.settings = {"mode": "Custom date/time", "custom_start": self.now.isoformat()}
+        delayed = self.update(self.now + timedelta(minutes=1))
+        self.assertEqual(delayed["status"], "Delayed")
+        self.assertEqual(datetime.fromisoformat(delayed["forecast_start"]), self.now + timedelta(minutes=31))
+        active = self.update(self.now + timedelta(hours=1), soc=50, active=True)
+        self.assertEqual(active["status"], "Charging")
+        paused = self.update(self.now + timedelta(hours=2), soc=70)
+        self.assertEqual(paused["status"], "Paused")
+        self.assertAlmostEqual(paused["energy_kwh"], 60 * 0.1 / 0.9, places=2)
+        complete = self.update(self.now + timedelta(hours=3), soc=80)
+        self.assertEqual(complete["status"], "Completed")
+        self.assertEqual(complete["energy_kwh"], 0)
+
+    def test_timezone_offset_and_naive_input(self):
+        start = datetime(2027, 4, 4, 2, 30, tzinfo=TZ, fold=1)
+        self.settings = {"mode": "Custom date/time", "custom_start": start.isoformat()}
+        result = self.update()
+        self.assertEqual(datetime.fromisoformat(result["start"]), start.astimezone(UTC))
+        self.settings = {"mode": "Custom date/time", "custom_start": "2027-04-04T02:30:00"}
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            self.update()
+
+    def test_ready_time_during_repeated_dst_hour_is_still_after_start(self):
+        start = datetime(2027, 4, 4, 2, 30, tzinfo=TZ, fold=1)
+        actual, deadline = planning.custom_window(start.isoformat(), {"ready_time": "02:45:00"}, TZ)
+        self.assertEqual(actual, start.astimezone(UTC))
+        self.assertEqual(deadline - actual, timedelta(minutes=15))
