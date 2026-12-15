@@ -123,7 +123,7 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.states.update({"sensor.ev": power, "sensor.house": 1 + power})
             with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
                 info = await self.publish_charge(minute)
-            session = build.call_args.kwargs["sessions"][0]
+            session = build.call_args_list[0].kwargs["sessions"][0]
             self.assertEqual(session["power"], power)
             self.assertAlmostEqual((session["end"] - session["start"]).total_seconds() / 3600, 20 / power)
             self.assertEqual(info["charge_power_source"], "measured EVSE")
@@ -180,7 +180,7 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.module, "candidate_weights", side_effect=AssertionError("probabilistic forecast used")), \
              patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
             await self.publish_charge()
-        sessions = build.call_args.kwargs["sessions"]
+        sessions = build.call_args_list[0].kwargs["sessions"]
         self.assertEqual(len(sessions), 1)
         plan = self.c.charge_plans["car"]
         self.assertEqual(sessions[0]["start"].isoformat(), plan["start"])
@@ -203,8 +203,8 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.states.update({"sensor.ev": 3, "sensor.house": 4})
         with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
             await self.publish_charge(1)
-        self.assertEqual(len(build.call_args.kwargs["sessions"]), 1)
-        self.assertEqual(build.call_args.kwargs["sessions"][0]["power"], 3)
+        self.assertEqual(len(build.call_args_list[0].kwargs["sessions"]), 1)
+        self.assertEqual(build.call_args_list[0].kwargs["sessions"][0]["power"], 3)
 
     async def test_time_changes_keep_the_original_manual_evening_date(self):
         self.configure_charging_ev()
@@ -251,7 +251,7 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             for minute in (0, 5, 1440):
                 with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
                     await self.publish_charge(minute)
-                sessions = build.call_args.kwargs["sessions"]
+                sessions = build.call_args_list[0].kwargs["sessions"]
                 self.assertEqual(len(sessions), 1)
                 now = self.now + timedelta(minutes=minute)
                 self.assertEqual(sessions[0]["start"], now + timedelta(minutes=max(30, interval)))
@@ -270,7 +270,7 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         for minute in (180, 1440):
             with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
                 await self.publish_charge(minute)
-            session, = build.call_args.kwargs["sessions"]
+            session, = build.call_args_list[0].kwargs["sessions"]
             self.assertAlmostEqual(session["power"] * (session["end"] - session["start"]).total_seconds()/3600, 10, places=5)
             self.assertEqual(self.c.charge_plans["car"]["status"], "Paused")
             self.assertEqual(self.c.ev_details[0]["energy_to_target_kwh"], 10)
@@ -278,7 +278,7 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.states.update({"sensor.ev": 3, "sensor.house": 4})
         with patch.object(self.module, "construct_forecast", wraps=self.module.construct_forecast) as build:
             await self.publish_charge(1441)
-        session, = build.call_args.kwargs["sessions"]
+        session, = build.call_args_list[0].kwargs["sessions"]
         self.assertEqual(session["start"], self.now + timedelta(minutes=1441))
         self.assertEqual(session["power"], 3)
         self.assertEqual(self.c.charge_plans["car"]["status"], "Charging")
@@ -384,3 +384,10 @@ class HistoryRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.c.async_apply_request("car",{"expected_revision":"v2","minimum_soc":65})
         self.assertEqual(self.c.planning["car"]["minimum_soc"],65)
         self.c.async_publish.assert_awaited_once()
+
+    async def test_household_only_forecast_excludes_actual_ev_charge(self):
+        self.configure_charging_ev(power=3)
+        await self.publish_charge()
+        self.assertAlmostEqual(self.c.forecast[0]["value"],4)
+        self.assertAlmostEqual(self.c.household_forecast[0]["value"],1)
+        self.assertTrue(all(point["value"]==1 for point in self.c.household_forecast))
