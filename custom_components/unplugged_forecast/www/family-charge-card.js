@@ -72,7 +72,7 @@ class FamilyChargeCard extends HTMLElement {
     const choices=(request?.attributes?.options || ["Tonight","Tomorrow night","Custom date/time","Auto","Skip"]).filter(x=>x!=="Off");
     const optionSignature=JSON.stringify(choices);if(this._options!==optionSignature){schedule.replaceChildren(...choices.map(choice=>{const option=document.createElement("option");option.value=choice;option.textContent=({Auto:"Automatically choose a day",Skip:"No planned charge"})[choice] || choice;return option;}));this._options=optionSignature;}
     if(this._pending && valid){const matches=Object.entries(this._pending).every(([key,value])=>key==="expected_revision" || (["finish_by","custom_start"].includes(key) ? Date.parse(data[key])===Date.parse(value) : data[key]===value));if(matches){this._pending=undefined;if(this._savedForm)this._dirty=false;this._message(this._savedForm ? "Charging plan saved" : "Charging preference updated");this._savedForm=false;}}
-    const stamp=(data.request_updated_at || "")+this._selected;
+    const stamp=JSON.stringify([this._selected,data.request_updated_at,data.finish_by,data.minimum_soc,data.mode,data.custom_start,request?.state]);
     if(valid && !this._dirty && !this._pending && this._stamp!==stamp){this._fill(data);this._stamp=stamp;}
     const controller=this._controller(),control=this._controllerStatus(),enabled=controller?.state==="on";
     const soc=numeric(this._state(this._config.soc_entity || data.soc_entity)?.state),ceiling=numeric(this._state(this._config.charge_limit_entity || data.charge_limit_entity)?.state);

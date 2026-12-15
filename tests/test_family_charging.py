@@ -60,3 +60,11 @@ class FamilyChargingTests(unittest.TestCase):
         reopened=planning.update_plan(settings,self.ev,self.now+timedelta(hours=2),55,60,False,0,[],self.local)
         self.assertNotEqual(reopened['status'],'Completed')
         self.assertEqual(reopened['ready_by'],deadline.isoformat())
+
+    def test_completed_exact_auto_deadline_expires_before_the_next_plan(self):
+        deadline=self.now+timedelta(hours=20)
+        settings={"mode":"Auto","minimum_soc":60,"finish_by":deadline.isoformat(),"plan":{"start":self.now.isoformat(),"ready_by":deadline.isoformat(),"status":"Completed"}}
+        now=deadline+timedelta(hours=1)
+        plan=planning.update_plan(settings,self.ev,now,60,60,False,0,[],self.local)
+        self.assertNotIn("finish_by",settings)
+        self.assertGreater(datetime.fromisoformat(plan["ready_by"]),now)

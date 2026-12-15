@@ -72,6 +72,9 @@ def update_plan(settings, ev, now, soc, target, active, measured_power, rows, lo
         record["status"] = "Completed"
     if record and record.get("status") == "Completed" and mode == "Auto" and not active and not (requested_finish and now < requested_finish):
         settings["last_completed"] = record["start"]
+        if requested_finish and now >= requested_finish:
+            settings.pop("finish_by", None)
+            requested_finish = None
         settings.pop("plan", None)
         record = None
     if record is None:
